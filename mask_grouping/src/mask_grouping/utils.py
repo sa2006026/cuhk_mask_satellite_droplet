@@ -117,7 +117,8 @@ def masks_to_base64_images(masks: List[Dict]) -> List[Dict]:
             'area': int(mask['area']),
             'bbox': convert_numpy_types(mask['bbox']),
             'stability_score': float(mask['stability_score']),
-            'circularity': float(mask.get('circularity', 0.0))
+            'circularity': float(mask.get('circularity', 0.0)),
+            'intensity': float(mask.get('intensity', 0.0))
         }
         
         # Add blob distance if available

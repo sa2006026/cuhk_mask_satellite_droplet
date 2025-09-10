@@ -1281,6 +1281,9 @@ class HugeDropletProcessor:
         # Step 2: Add circularity information
         all_masks = self._add_circularity_to_masks(all_masks)
         
+        # Step 2.5: Add intensity information
+        all_masks = self._add_intensity_to_masks(all_masks, image)
+        
         # Step 3: Filter out edge-touching masks
         edge_filtered_masks, removed_edge = self._filter_problematic_masks(all_masks, image.shape)
         
@@ -1352,6 +1355,50 @@ class HugeDropletProcessor:
         # Circularity = 4π * area / perimeter²
         circularity = (4 * np.pi * area) / (perimeter * perimeter)
         return min(circularity, 1.0)  # Cap at 1.0
+    
+    def _calculate_mask_intensity(self, mask: np.ndarray, image: np.ndarray) -> float:
+        """
+        Calculate the average intensity within a mask region.
+        
+        Args:
+            mask: Binary mask array (True/False or 0/1)
+            image: Original image array (RGB or grayscale)
+            
+        Returns:
+            Average intensity within the mask region (0-255)
+        """
+        # Ensure mask is boolean
+        mask_bool = mask.astype(bool)
+        
+        # Convert image to grayscale if it's RGB to get intensity
+        if len(image.shape) == 3:
+            # Convert RGB to grayscale using standard weights
+            grayscale_image = np.dot(image[...,:3], [0.299, 0.587, 0.114])
+        else:
+            # If already grayscale, use as is
+            grayscale_image = image
+        
+        # Debug: Check image properties
+        if hasattr(self, '_debug_intensity') and self._debug_intensity:
+            print(f"Debug - Image shape: {image.shape}, dtype: {image.dtype}")
+            print(f"Debug - Image range: {image.min()} to {image.max()}")
+            print(f"Debug - Grayscale range: {grayscale_image.min()} to {grayscale_image.max()}")
+            print(f"Debug - Mask sum: {mask_bool.sum()}")
+        
+        # Get pixel values within the mask
+        masked_pixels = grayscale_image[mask_bool]
+        
+        if len(masked_pixels) == 0:
+            return 0.0
+        
+        # Calculate average intensity
+        avg_intensity = np.mean(masked_pixels)
+        
+        # If image appears to be normalized (0-1 range), scale to 0-255
+        if avg_intensity <= 1.0 and grayscale_image.max() <= 1.0:
+            avg_intensity = avg_intensity * 255.0
+            
+        return float(avg_intensity)
     
     def _filter_problematic_masks(self, masks: List[Dict], image_shape: Tuple) -> Tuple[List[Dict], List[Dict]]:
         """Filter out edge-touching masks."""

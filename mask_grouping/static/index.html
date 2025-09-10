@@ -2580,6 +2580,7 @@
                     <div class="satellite-tooltip" id="satelliteTooltip">
                         <div class="tooltip-group-badge" id="tooltipGroupBadge"></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Diameter:</span> <span id="tooltipDiameter"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Intensity:</span> <span id="tooltipIntensity"></span></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Area:</span> <span id="tooltipArea"></span></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Width:</span> <span id="tooltipWidth"></span></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Height:</span> <span id="tooltipHeight"></span></div>
@@ -2758,6 +2759,7 @@
             // Update tooltip content
             const groupBadge = document.getElementById('tooltipGroupBadge');
             const tooltipDiameter = document.getElementById('tooltipDiameter');
+            const tooltipIntensity = document.getElementById('tooltipIntensity');
             const tooltipArea = document.getElementById('tooltipArea');
             const tooltipWidth = document.getElementById('tooltipWidth');
             const tooltipHeight = document.getElementById('tooltipHeight');
@@ -2768,6 +2770,7 @@
             groupBadge.className = `tooltip-group-badge tooltip-group-${mask.group}`;
             
             tooltipDiameter.textContent = `${mask.diameter.toFixed(1)}px`;
+            tooltipIntensity.textContent = `${(mask.intensity || 0).toFixed(1)}`;
             tooltipArea.textContent = `${mask.area.toLocaleString()}px²`;
             tooltipWidth.textContent = `${Math.round(bw)}px`;
             tooltipHeight.textContent = `${Math.round(bh)}px`;
@@ -3182,6 +3185,7 @@
                     <div class="interactive-tooltip" id="interactiveTooltip">
                         <div class="tooltip-mode-badge" id="tooltipModeBadge"></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Diameter:</span> <span id="tooltipDiameter"></span></div>
+                        ${mode === 'droplet' || mode === 'huge_droplet' ? '<div class="tooltip-info-line"><span class="tooltip-info-label">Intensity:</span> <span id="tooltipIntensity"></span></div>' : ''}
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Area:</span> <span id="tooltipArea"></span></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Width:</span> <span id="tooltipWidth"></span></div>
                         <div class="tooltip-info-line"><span class="tooltip-info-label">Height:</span> <span id="tooltipHeight"></span></div>
@@ -3334,6 +3338,7 @@
             // Update tooltip content
             const modeBadge = document.getElementById('tooltipModeBadge');
             const tooltipDiameter = document.getElementById('tooltipDiameter');
+            const tooltipIntensity = document.getElementById('tooltipIntensity');
             const tooltipArea = document.getElementById('tooltipArea');
             const tooltipWidth = document.getElementById('tooltipWidth');
             const tooltipHeight = document.getElementById('tooltipHeight');
@@ -3351,6 +3356,9 @@
             }
             
             tooltipDiameter.textContent = `${mask.diameter.toFixed(1)}px`;
+            if (tooltipIntensity && (mode === 'droplet' || mode === 'huge_droplet')) {
+                tooltipIntensity.textContent = `${(mask.intensity || 0).toFixed(1)}`;
+            }
             tooltipArea.textContent = `${mask.area.toLocaleString()}px²`;
             tooltipWidth.textContent = `${Math.round(bw)}px`;
             tooltipHeight.textContent = `${Math.round(bh)}px`;

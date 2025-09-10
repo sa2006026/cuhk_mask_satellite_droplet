@@ -981,6 +981,7 @@ def analyze_droplets():
                     'area': mask['area'],
                     'diameter': float(np.sqrt(mask['area'] * 4 / np.pi)),
                     'circularity': mask.get('circularity', 0),
+                    'intensity': mask.get('intensity', 0),
                     'stability_score': mask.get('stability_score', 0)
                 }) for mask in result['final_masks']]
             },
@@ -1075,6 +1076,7 @@ def analyze_huge_droplets():
                     'area': mask['area'],
                     'diameter': float(np.sqrt(mask['area'] * 4 / np.pi)),
                     'circularity': mask.get('circularity', 0),
+                    'intensity': mask.get('intensity', 0),
                     'stability_score': mask.get('stability_score', 0)
                 }) for mask in result['final_masks']]
             },
