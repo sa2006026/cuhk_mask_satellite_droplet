@@ -1012,21 +1012,6 @@
                             More layers = higher quality but slower
                         </div>
                     </div>
-                    <div class="sam-config-item" style="background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
-                        <label style="display: block; font-weight: 600; margin-bottom: 8px; color: #495057;">
-                            <i class="fas fa-adjust" style="color: #667eea; margin-right: 8px;"></i>
-                            Intensity Threshold
-                        </label>
-                        <input type="range" id="intensityThreshold" min="0" max="255" value="128" style="width: 100%; margin-bottom: 8px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 0.9rem; color: #6c757d;">0 (Dark)</span>
-                            <span id="intensityValue" style="font-weight: 600; color: #495057;">128</span>
-                            <span style="font-size: 0.9rem; color: #6c757d;">255 (Bright)</span>
-                        </div>
-                        <div style="font-size: 0.9rem; color: #6c757d; margin-top: 5px;">
-                            Separates masks into RED (low) and BLUE (high) groups
-                        </div>
-                    </div>
                 </div>
             </div>
 
@@ -1749,14 +1734,13 @@
                 } else if (currentMode === 'satellite_droplet') {
                     endpoint = '/analyze_satellite_droplets';
                 } else if (currentMode === 'volume_prediction') {
-                    // Get SAM configuration parameters
+                    // Get SAM configuration parameters (no intensity threshold yet)
                     const samModelType = document.getElementById('samModelType').value;
                     const cropNLayers = parseInt(document.getElementById('cropNLayers').value);
-                    const intensityThreshold = parseFloat(document.getElementById('intensityThreshold').value);
                     
                     requestData.sam_model_type = samModelType;
                     requestData.crop_n_layers = cropNLayers;
-                    requestData.intensity_threshold = intensityThreshold;
+                    // Intensity threshold will be applied later in post-analysis phase
                     
                     endpoint = '/analyze_volume_prediction';
                 } else {
@@ -2355,12 +2339,16 @@
                     </div>
                 `;
 
+                // Store analysis data for intensity filtering
+                currentVolumeAnalysisResult = result;
+                currentVolumeMasks = result.mask_data_for_frontend.all_masks || [];
+                
                 // Display volume prediction result image with interactive hover
                 if (result.mask_data_for_frontend) {
                     setupInteractiveVolumeVisualization(
                         result.results.volume_prediction_analysis_image, 
                         result.results.original_image_for_hover, 
-                        result.mask_data_for_frontend
+                        result.mask_data_for_frontend.all_masks
                     );
                     
                     // Add control panel for mask management
@@ -2376,21 +2364,47 @@
                     `;
                     controlPanel.innerHTML = `
                         <h4>Volume Prediction Controls</h4>
-                        <p><strong>Hover:</strong> View mask details | <strong>Click:</strong> Toggle mask visibility</p>
-                        <div style="margin: 10px 0;">
-                            <span style="color: #dc3545; font-weight: bold;">■ RED:</span> Low Intensity (< ${result.configuration.intensity_threshold})
-                            <span style="margin-left: 20px; color: #007bff; font-weight: bold;">■ BLUE:</span> High Intensity (>= ${result.configuration.intensity_threshold})
+                        <p><strong>Hover:</strong> View mask details and intensity values | <strong>Click:</strong> Toggle mask visibility</p>
+                        
+                        <div style="background: white; border: 2px solid #e9ecef; border-radius: 8px; padding: 15px; margin: 15px 0;">
+                            <h5 style="margin: 0 0 10px 0; color: #495057;"><i class="fas fa-adjust"></i> Intensity Threshold Filter</h5>
+                            <p style="font-size: 0.9rem; color: #6c757d; margin: 5px 0;">Adjust the threshold to separate masks into two groups:</p>
+                            
+                            <div style="margin: 10px 0;">
+                                <input type="range" id="postAnalysisIntensityThreshold" min="${result.intensity_range.min}" max="${result.intensity_range.max}" value="${result.intensity_range.average}" style="width: 100%; margin-bottom: 8px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span style="font-size: 0.9rem; color: #6c757d;">${result.intensity_range.min.toFixed(1)} (Dark)</span>
+                                    <span id="postAnalysisIntensityValue" style="font-weight: 600; color: #495057; background: #f8f9fa; padding: 4px 8px; border-radius: 4px;">${result.intensity_range.average.toFixed(1)}</span>
+                                    <span style="font-size: 0.9rem; color: #6c757d;">${result.intensity_range.max.toFixed(1)} (Bright)</span>
+                                </div>
+                            </div>
+                            
+                            <div style="display: flex; justify-content: center; margin: 10px 0;">
+                                <button onclick="applyIntensityFilter()" id="applyFilterBtn" style="padding: 8px 16px; border-radius: 6px; border: 2px solid #007bff; background: #007bff; color: white; cursor: pointer; font-weight: 600;">
+                                    <i class="fas fa-filter"></i> Apply Filter
+                                </button>
+                            </div>
                         </div>
+                        
+                        <div id="groupingStatus" style="margin: 10px 0; display: none;">
+                            <span style="color: #dc3545; font-weight: bold;">■ RED:</span> Low Intensity (<span id="currentThresholdLow">0</span>)
+                            <span style="margin-left: 20px; color: #007bff; font-weight: bold;">■ BLUE:</span> High Intensity (≥<span id="currentThresholdHigh">0</span>)
+                        </div>
+                        
                         <div id="maskStatus" style="margin-top: 10px;">
-                            <span id="visibleCount">0</span> visible, <span id="hiddenCount">0</span> hidden
+                            <span id="visibleCount">${result.results.final_mask_count}</span> visible, <span id="hiddenCount">0</span> hidden
                             <button onclick="resetAllMasks()" style="margin-left: 15px; padding: 5px 10px; border-radius: 4px; border: 1px solid #667eea; background: #667eea; color: white; cursor: pointer;">Reset All</button>
-                            <button onclick="updateVolumeStatistics()" style="margin-left: 10px; padding: 5px 10px; border-radius: 4px; border: 1px solid #4CAF50; background: #4CAF50; color: white; cursor: pointer;">🔄 Recalc Stats</button>
                         </div>
                         <div id="updateStatus" style="margin-top: 5px; font-size: 11px; color: #28a745; display: none;">
                             ✓ Analysis results updated
                         </div>
                     `;
                     document.getElementById('resultImage').appendChild(controlPanel);
+                    
+                    // Set up intensity slider functionality
+                    setTimeout(() => {
+                        setupIntensitySlider();
+                    }, 100);
                 } else {
                     // Fallback to simple image if mask data is not available
                     document.getElementById('resultImage').innerHTML = `
@@ -2398,11 +2412,9 @@
                     `;
                 }
 
-                // Display detailed volume prediction statistics with two groups
+                // Display initial volume prediction statistics (no grouping yet)
                 const statsSection = document.getElementById('statsSection');
                 const overallStats = result.volume_statistics.overall;
-                const group1Stats = result.volume_statistics.group1_low_intensity;
-                const group2Stats = result.volume_statistics.group2_high_intensity;
                 
                 statsSection.innerHTML = `
                     <h4><i class="fas fa-chart-bar"></i> Volume Prediction Statistics</h4>
@@ -2432,46 +2444,10 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="statistics-card" style="border-left-color: #dc3545;">
-                            <h5><i class="fas fa-layer-group"></i> Group 1 (Low Intensity - RED)</h5>
-                            <div class="statistics-list">
-                                <div class="stat-item">
-                                    <span class="stat-label">Count:</span>
-                                    <span class="stat-value">${group1Stats.count || 0}</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Avg Diameter:</span>
-                                    <span class="stat-value">${group1Stats.average_diameter ? group1Stats.average_diameter.toFixed(1) : 0}px</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Avg Intensity:</span>
-                                    <span class="stat-value">${group1Stats.average_intensity ? group1Stats.average_intensity.toFixed(1) : 0}</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Intensity Range:</span>
-                                    <span class="stat-value">${group1Stats.min_intensity ? group1Stats.min_intensity.toFixed(1) : 0} - ${group1Stats.max_intensity ? group1Stats.max_intensity.toFixed(1) : 0}</span>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="statistics-card" style="border-left-color: #007bff;">
-                            <h5><i class="fas fa-layer-group"></i> Group 2 (High Intensity - BLUE)</h5>
-                            <div class="statistics-list">
-                                <div class="stat-item">
-                                    <span class="stat-label">Count:</span>
-                                    <span class="stat-value">${group2Stats.count || 0}</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Avg Diameter:</span>
-                                    <span class="stat-value">${group2Stats.average_diameter ? group2Stats.average_diameter.toFixed(1) : 0}px</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Avg Intensity:</span>
-                                    <span class="stat-value">${group2Stats.average_intensity ? group2Stats.average_intensity.toFixed(1) : 0}</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Intensity Range:</span>
-                                    <span class="stat-value">${group2Stats.min_intensity ? group2Stats.min_intensity.toFixed(1) : 0} - ${group2Stats.max_intensity ? group2Stats.max_intensity.toFixed(1) : 0}</span>
-                                </div>
+                        <div class="statistics-card" id="groupStatistics" style="display: none;">
+                            <h5><i class="fas fa-layer-group"></i> Group Statistics</h5>
+                            <div class="statistics-list" id="groupStatsList">
+                                <!-- Group statistics will be populated after intensity filtering -->
                             </div>
                         </div>
                         <div class="statistics-card">
@@ -2484,10 +2460,6 @@
                                 <div class="stat-item">
                                     <span class="stat-label">Crop N Layers:</span>
                                     <span class="stat-value">${result.configuration.crop_n_layers}</span>
-                                </div>
-                                <div class="stat-item">
-                                    <span class="stat-label">Intensity Threshold:</span>
-                                    <span class="stat-value">${result.configuration.intensity_threshold}</span>
                                 </div>
                                 <div class="stat-item">
                                     <span class="stat-label">Min Circularity:</span>
@@ -2821,13 +2793,24 @@
         function setupInteractiveVolumeVisualization(visualizationImageUrl, originalImageUrl, maskData) {
             const resultContainer = document.getElementById('resultImage');
             
-            // Debug: log mask data briefly
-            console.log(`Volume Mode: Received ${maskData.group1_masks.length} Group 1 masks and ${maskData.group2_masks.length} Group 2 masks`);
-            
-            // Combine masks from both groups with group information
-            const group1Masks = maskData.group1_masks.map(mask => ({...mask, group: 1, hidden: false, diameter: Math.sqrt(mask.area * 4 / Math.PI)}));
-            const group2Masks = maskData.group2_masks.map(mask => ({...mask, group: 2, hidden: false, diameter: Math.sqrt(mask.area * 4 / Math.PI)}));
-            const allMasks = [...group1Masks, ...group2Masks];
+            // Handle both old and new data structures
+            let allMasks;
+            if (Array.isArray(maskData)) {
+                // New structure: maskData is directly the array of all masks
+                console.log(`Volume Mode: Received ${maskData.length} masks (no initial grouping)`);
+                allMasks = maskData.map(mask => ({
+                    ...mask, 
+                    group: mask.group || null, // No group initially
+                    hidden: false, 
+                    diameter: mask.diameter || Math.sqrt(mask.area * 4 / Math.PI)
+                }));
+            } else {
+                // Old structure: maskData has group1_masks and group2_masks
+                console.log(`Volume Mode: Received ${maskData.group1_masks.length} Group 1 masks and ${maskData.group2_masks.length} Group 2 masks`);
+                const group1Masks = maskData.group1_masks.map(mask => ({...mask, group: 1, hidden: false, diameter: Math.sqrt(mask.area * 4 / Math.PI)}));
+                const group2Masks = maskData.group2_masks.map(mask => ({...mask, group: 2, hidden: false, diameter: Math.sqrt(mask.area * 4 / Math.PI)}));
+                allMasks = [...group1Masks, ...group2Masks];
+            }
             
             // Initialize global activeMasks for toggle functionality
             activeMasks = allMasks;
@@ -3395,8 +3378,15 @@
                 const w = Math.round(bw * scaleX);
                 const h = Math.round(bh * scaleY);
                 
-                // Choose color based on group
-                const color = m.group === 1 ? '#dc3545' : '#007bff'; // RED for group 1, BLUE for group 2
+                // Choose color based on group (green if no group assigned yet)
+                let color;
+                if (m.group === 1) {
+                    color = '#dc3545'; // RED for group 1 (low intensity)
+                } else if (m.group === 2) {
+                    color = '#007bff'; // BLUE for group 2 (high intensity)
+                } else {
+                    color = '#28a745'; // GREEN for ungrouped masks
+                }
                 
                 if (m.hidden) {
                     ctx.strokeStyle = color;
@@ -3406,7 +3396,18 @@
                 } else {
                     ctx.setLineDash([]);
                     ctx.strokeStyle = color;
-                    ctx.fillStyle = m.group === 1 ? 'rgba(220, 53, 69, 0.12)' : 'rgba(0, 123, 255, 0.12)';
+                    
+                    // Choose fill color based on group
+                    let fillColor;
+                    if (m.group === 1) {
+                        fillColor = 'rgba(220, 53, 69, 0.12)'; // RED with transparency
+                    } else if (m.group === 2) {
+                        fillColor = 'rgba(0, 123, 255, 0.12)'; // BLUE with transparency
+                    } else {
+                        fillColor = 'rgba(40, 167, 69, 0.12)'; // GREEN with transparency
+                    }
+                    
+                    ctx.fillStyle = fillColor;
                     ctx.lineWidth = 2;
                     ctx.strokeRect(x, y, w, h);
                     ctx.fillRect(x, y, w, h);
@@ -4334,18 +4335,164 @@
             document.body.appendChild(modal);
         }
 
+
+        // Global variables for intensity filtering
+        let currentVolumeAnalysisResult = null;
+        let currentVolumeMasks = [];
+        
         // Handle intensity threshold slider update
-        document.addEventListener('DOMContentLoaded', function() {
-            const intensitySlider = document.getElementById('intensityThreshold');
-            const intensityValue = document.getElementById('intensityValue');
+        function setupIntensitySlider() {
+            const intensitySlider = document.getElementById('postAnalysisIntensityThreshold');
+            const intensityValue = document.getElementById('postAnalysisIntensityValue');
             
             if (intensitySlider && intensityValue) {
                 intensitySlider.addEventListener('input', function() {
-                    intensityValue.textContent = this.value;
+                    intensityValue.textContent = parseFloat(this.value).toFixed(1);
                 });
             }
-        });
-
+        }
+        
+        // Apply intensity filter to masks
+        function applyIntensityFilter() {
+            if (!currentVolumeAnalysisResult || !currentVolumeMasks.length) {
+                showError('No analysis data available for filtering');
+                return;
+            }
+            
+            const threshold = parseFloat(document.getElementById('postAnalysisIntensityThreshold').value);
+            const applyBtn = document.getElementById('applyFilterBtn');
+            
+            // Disable button and show loading
+            applyBtn.disabled = true;
+            applyBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Applying...';
+            
+            // Group masks based on intensity threshold
+            const group1Masks = []; // Low intensity (RED)
+            const group2Masks = []; // High intensity (BLUE)
+            
+            currentVolumeMasks.forEach(mask => {
+                const maskCopy = {...mask};
+                if (mask.intensity < threshold) {
+                    maskCopy.group = 1;
+                    group1Masks.push(maskCopy);
+                } else {
+                    maskCopy.group = 2;
+                    group2Masks.push(maskCopy);
+                }
+            });
+            
+            // Update the mask data with group information
+            const updatedMaskData = [...group1Masks, ...group2Masks];
+            
+            // Update visualization colors
+            updateVolumeVisualizationColors(updatedMaskData);
+            
+            // Show grouping status
+            const groupingStatus = document.getElementById('groupingStatus');
+            const currentThresholdLow = document.getElementById('currentThresholdLow');
+            const currentThresholdHigh = document.getElementById('currentThresholdHigh');
+            
+            if (groupingStatus && currentThresholdLow && currentThresholdHigh) {
+                currentThresholdLow.textContent = `< ${threshold.toFixed(1)}`;
+                currentThresholdHigh.textContent = threshold.toFixed(1);
+                groupingStatus.style.display = 'block';
+            }
+            
+            // Update group statistics
+            updateGroupStatistics(group1Masks, group2Masks, threshold);
+            
+            // Re-enable button
+            setTimeout(() => {
+                applyBtn.disabled = false;
+                applyBtn.innerHTML = '<i class="fas fa-filter"></i> Apply Filter';
+                showSuccess(`Filter applied! ${group1Masks.length} low intensity (RED), ${group2Masks.length} high intensity (BLUE)`);
+            }, 500);
+        }
+        
+        // Update visualization colors based on grouping
+        function updateVolumeVisualizationColors(masksWithGroups) {
+            const canvas = document.getElementById('volumeOverlayCanvas');
+            const displayImage = document.getElementById('volumeDisplayImage');
+            
+            if (canvas && displayImage && masksWithGroups) {
+                drawVolumeOverlayOnCanvas(canvas, displayImage, masksWithGroups);
+                
+                // Store the updated masks for tooltip functionality
+                if (window.volumeMasksData) {
+                    window.volumeMasksData = masksWithGroups;
+                }
+            }
+        }
+        
+        // Update group statistics display
+        function updateGroupStatistics(group1Masks, group2Masks, threshold) {
+            const groupStatistics = document.getElementById('groupStatistics');
+            const groupStatsList = document.getElementById('groupStatsList');
+            
+            if (!groupStatistics || !groupStatsList) return;
+            
+            // Calculate statistics for each group
+            const group1Stats = calculateGroupStats(group1Masks, 'Group 1 (Low Intensity)');
+            const group2Stats = calculateGroupStats(group2Masks, 'Group 2 (High Intensity)');
+            
+            groupStatsList.innerHTML = `
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                    <div style="border-left: 4px solid #dc3545; padding-left: 10px;">
+                        <h6 style="color: #dc3545; margin: 0 0 10px 0;">Group 1 - Low Intensity (< ${threshold.toFixed(1)})</h6>
+                        <div class="stat-item">
+                            <span class="stat-label">Count:</span>
+                            <span class="stat-value">${group1Stats.count}</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Avg Diameter:</span>
+                            <span class="stat-value">${group1Stats.avgDiameter.toFixed(1)}px</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Avg Intensity:</span>
+                            <span class="stat-value">${group1Stats.avgIntensity.toFixed(1)}</span>
+                        </div>
+                    </div>
+                    <div style="border-left: 4px solid #007bff; padding-left: 10px;">
+                        <h6 style="color: #007bff; margin: 0 0 10px 0;">Group 2 - High Intensity (≥ ${threshold.toFixed(1)})</h6>
+                        <div class="stat-item">
+                            <span class="stat-label">Count:</span>
+                            <span class="stat-value">${group2Stats.count}</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Avg Diameter:</span>
+                            <span class="stat-value">${group2Stats.avgDiameter.toFixed(1)}px</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-label">Avg Intensity:</span>
+                            <span class="stat-value">${group2Stats.avgIntensity.toFixed(1)}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            groupStatistics.style.display = 'block';
+        }
+        
+        // Calculate statistics for a group of masks
+        function calculateGroupStats(masks, groupName) {
+            if (!masks.length) {
+                return {
+                    count: 0,
+                    avgDiameter: 0,
+                    avgIntensity: 0
+                };
+            }
+            
+            const diameters = masks.map(m => m.diameter || 0);
+            const intensities = masks.map(m => m.intensity || 0);
+            
+            return {
+                count: masks.length,
+                avgDiameter: diameters.reduce((a, b) => a + b, 0) / diameters.length,
+                avgIntensity: intensities.reduce((a, b) => a + b, 0) / intensities.length
+            };
+        }
+        
         // Check server health on load
         window.addEventListener('load', async () => {
             try {

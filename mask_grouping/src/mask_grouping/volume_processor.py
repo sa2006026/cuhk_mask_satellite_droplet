@@ -117,6 +117,79 @@ class VolumeProcessor:
             }
         }
     
+    def process_image_array_without_intensity_filtering(self, image: np.ndarray) -> Dict[str, Any]:
+        """
+        Process image array without intensity-based filtering for initial analysis.
+        
+        Args:
+            image: Input image as numpy array (RGB)
+            
+        Returns:
+            Dictionary containing processing results with all masks and intensity information
+        """
+        print(f"🔬 Volume Prediction Mode (Initial): Processing image {image.shape}")
+        print(f"📊 Model: {self.model_type}, Crop layers: {self.crop_n_layers}")
+        
+        # Reset processing stats
+        self.processing_stats = {
+            'removed_edge': 0,
+            'removed_circularity': 0,
+            'removed_multi_blob': 0,
+            'removed_duplicates': 0
+        }
+        
+        # Step 1: Generate masks with SAM
+        print("🎯 Generating masks with SAM...")
+        masks = self.mask_generator.generate(image)
+        total_masks = len(masks)
+        print(f"Generated {total_masks} masks")
+        
+        # Step 2: Add intensity information to all masks
+        print("💡 Calculating intensity for all masks...")
+        all_masks = self._add_intensity_to_masks(masks, image)
+        
+        # Step 3: Apply basic filtering (edge, circularity, multi-blob)
+        print("🔍 Applying basic filters...")
+        filtered_masks = self._apply_basic_filters(all_masks, image)
+        filtered_count = len(filtered_masks)
+        print(f"After basic filtering: {filtered_count} masks")
+        
+        # Step 4: Remove duplicate masks
+        print("🔄 Removing duplicate masks...")
+        final_masks = self._remove_duplicates(filtered_masks)
+        final_count = len(final_masks)
+        print(f"After duplicate removal: {final_count} masks")
+        
+        # Step 5: Calculate comprehensive statistics (without grouping)
+        statistics = self._calculate_statistics(final_masks)
+        
+        # Calculate intensity range for frontend slider
+        intensities = [mask.get('intensity', 0) for mask in final_masks]
+        if intensities:
+            statistics['min_intensity'] = min(intensities)
+            statistics['max_intensity'] = max(intensities)
+        else:
+            statistics['min_intensity'] = 0
+            statistics['max_intensity'] = 255
+        
+        result = {
+            'total_masks': total_masks,
+            'filtered_masks': final_masks,  # All filtered masks with intensity info
+            'statistics': statistics,
+            'processing_details': {
+                'removed_edge': self.processing_stats['removed_edge'],
+                'removed_circularity': self.processing_stats['removed_circularity'],
+                'removed_multi_blob': self.processing_stats['removed_multi_blob'],
+                'removed_duplicates': self.processing_stats['removed_duplicates'],
+                'final_mask_count': final_count,
+                'model_type': self.model_type,
+                'crop_n_layers': self.crop_n_layers
+            }
+        }
+        
+        print(f"✅ Initial processing complete: {final_count} masks with intensity information")
+        return result
+    
     def _add_intensity_to_masks(self, masks: List[Dict], image: np.ndarray) -> List[Dict]:
         """Add intensity information to all masks."""
         all_masks = []
@@ -464,4 +537,51 @@ class VolumeProcessor:
         cv2.imwrite(output_path, viz_image_bgr)
         
         print(f"💾 Volume visualization saved: {output_path}")
+        return output_path
+    
+    def create_simple_visualization(self, image: np.ndarray, masks: List[Dict], results_folder: str) -> str:
+        """
+        Create simple visualization without intensity grouping for initial analysis.
+        
+        Args:
+            image: Original image
+            masks: All filtered masks
+            results_folder: Directory to save results
+            
+        Returns:
+            Path to the generated visualization image
+        """
+        import os
+        from datetime import datetime
+        
+        # Create a copy of the original image
+        viz_image = image.copy()
+        
+        # Define neutral color for all masks
+        mask_color = (0, 255, 0)    # GREEN for all masks initially
+        
+        # Draw all masks with uniform color
+        for mask_data in masks:
+            bbox = mask_data['bbox']
+            x, y, w, h = bbox
+            
+            # Draw bounding box
+            cv2.rectangle(viz_image, (x, y), (x + w, y + h), mask_color, 2)
+            
+            # Add intensity text for user reference
+            intensity = mask_data.get('intensity', 0)
+            text = f"I:{intensity:.1f}"
+            cv2.putText(viz_image, text, (x, y - 5), cv2.FONT_HERSHEY_SIMPLEX, 
+                       0.4, mask_color, 1, cv2.LINE_AA)
+        
+        # Save visualization
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_filename = f"volume_prediction_initial_{timestamp}.png"
+        output_path = os.path.join(results_folder, output_filename)
+        
+        # Convert RGB to BGR for OpenCV
+        viz_image_bgr = cv2.cvtColor(viz_image, cv2.COLOR_RGB2BGR)
+        cv2.imwrite(output_path, viz_image_bgr)
+        
+        print(f"💾 Initial volume visualization saved: {output_path}")
         return output_path

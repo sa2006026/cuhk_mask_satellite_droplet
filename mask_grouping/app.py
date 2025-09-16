@@ -1612,10 +1612,9 @@ def analyze_volume_prediction():
         if not data or 'image' not in data:
             return jsonify({'error': 'No image data provided'}), 400
         
-        # Get configuration parameters
+        # Get configuration parameters (no intensity threshold in initial phase)
         sam_model_type = data.get('sam_model_type', 'vit_h')  # b, l, h
         crop_n_layers = data.get('crop_n_layers', 3)
-        intensity_threshold = data.get('intensity_threshold', 128.0)
         min_circularity = data.get('min_circularity', 0.53)
         max_blob_distance = data.get('max_blob_distance', 50)
         
@@ -1627,16 +1626,12 @@ def analyze_volume_prediction():
         if crop_n_layers not in [1, 2, 3]:
             return jsonify({'error': 'Invalid crop_n_layers. Use 1, 2, or 3'}), 400
         
-        # Validate intensity threshold
-        if not (0 <= intensity_threshold <= 255):
-            return jsonify({'error': 'Intensity threshold must be between 0 and 255'}), 400
-        
         image_data = data['image']
         
         # Process image from base64
         image_array = process_image_from_base64(image_data)
         print(f"🔬 Volume Prediction Analysis for image: {image_array.shape}")
-        print(f"📊 Configuration: model={sam_model_type}, crop_layers={crop_n_layers}, intensity_threshold={intensity_threshold}")
+        print(f"📊 Configuration: model={sam_model_type}, crop_layers={crop_n_layers}")
         print(f"🔧 Filters: min_circularity={min_circularity}, max_blob_distance={max_blob_distance}")
         
         # Get or create volume processor for the specified configuration
@@ -1646,14 +1641,14 @@ def analyze_volume_prediction():
         volume_processor.min_circularity = min_circularity
         volume_processor.max_blob_distance = max_blob_distance
         
-        # Process with volume processor
+        # Process with volume processor (without intensity filtering initially)
         start_time = time.time()
-        result = volume_processor.process_image_array(image_array, intensity_threshold)
+        result = volume_processor.process_image_array_without_intensity_filtering(image_array)
         processing_time = time.time() - start_time
         
-        # Create volume visualization with two-color masks
-        volume_viz_path = volume_processor.create_volume_visualization(
-            image_array, result['group1_masks'], result['group2_masks'], app.config['RESULTS_FOLDER']
+        # Create simple visualization without intensity grouping
+        volume_viz_path = volume_processor.create_simple_visualization(
+            image_array, result['filtered_masks'], app.config['RESULTS_FOLDER']
         )
         
         # Convert visualization to base64
@@ -1663,10 +1658,8 @@ def analyze_volume_prediction():
         # Convert original image to base64 for hover functionality
         original_base64 = base64.b64encode(cv2.imencode('.png', image_array)[1]).decode('utf-8')
         
-        # Extract statistics
+        # Extract statistics (no intensity grouping yet)
         overall_stats = result['statistics']
-        group1_stats = result['group1_statistics']
-        group2_stats = result['group2_statistics']
         
         response_data = {
             'success': True,
@@ -1675,56 +1668,38 @@ def analyze_volume_prediction():
             'configuration': {
                 'sam_model_type': sam_model_type,
                 'crop_n_layers': crop_n_layers,
-                'intensity_threshold': intensity_threshold,
                 'min_circularity': min_circularity,
                 'max_blob_distance': max_blob_distance,
                 'points_per_side': 32
             },
             'results': {
                 'total_masks_generated': int(result['total_masks']),
-                'masks_after_filtering': int(result['filtered_masks']),
+                'masks_after_filtering': len(result['filtered_masks']),
                 'final_mask_count': overall_stats['mask_count'],
-                'group1_count': group1_stats['count'],
-                'group2_count': group2_stats['count'],
                 'average_diameter_pixels': float(overall_stats['average_diameter']),
                 'average_intensity': float(overall_stats['average_intensity']),
                 'volume_prediction_analysis_image': f"data:image/png;base64,{viz_base64}",
                 'original_image_for_hover': f"data:image/png;base64,{original_base64}"
             },
             'volume_statistics': {
-                'overall': convert_numpy_types(overall_stats),
-                'group1_low_intensity': convert_numpy_types(group1_stats),
-                'group2_high_intensity': convert_numpy_types(group2_stats)
+                'overall': convert_numpy_types(overall_stats)
             },
             'mask_data_for_frontend': {
-                'group1_masks': [convert_numpy_types({
+                'all_masks': [convert_numpy_types({
                     'bbox': mask['bbox'],
                     'area': mask['area'],
                     'diameter': float(np.sqrt(mask['area'] * 4 / np.pi)),
                     'intensity': mask.get('intensity', 0),
                     'circularity': mask.get('circularity', 0),
-                    'group': 1  # Low intensity group (RED)
-                }) for mask in result['group1_masks']],
-                'group2_masks': [convert_numpy_types({
-                    'bbox': mask['bbox'],
-                    'area': mask['area'],
-                    'diameter': float(np.sqrt(mask['area'] * 4 / np.pi)),
-                    'intensity': mask.get('intensity', 0),
-                    'circularity': mask.get('circularity', 0),
-                    'group': 2  # High intensity group (BLUE)
-                }) for mask in result['group2_masks']]
+                    'group': None  # No group assignment yet
+                }) for mask in result['filtered_masks']]
             },
-            'filtering_info': {
-                'method': 'intensity_threshold',
-                'threshold': intensity_threshold,
-                'group1_description': f'Low intensity (< {intensity_threshold})',
-                'group2_description': f'High intensity (>= {intensity_threshold})',
-                'color_coding': {
-                    'group1': 'RED',
-                    'group2': 'BLUE'
-                }
-            },
-            'processing_details': convert_numpy_types(result['processing_details'])
+            'processing_details': convert_numpy_types(result['processing_details']),
+            'intensity_range': {
+                'min': float(overall_stats.get('min_intensity', 0)),
+                'max': float(overall_stats.get('max_intensity', 255)),
+                'average': float(overall_stats['average_intensity'])
+            }
         }
         
         return jsonify(response_data)
