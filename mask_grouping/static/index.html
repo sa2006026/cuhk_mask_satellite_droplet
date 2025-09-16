@@ -962,6 +962,11 @@
                         <span class="mode-title">Satellite Droplet Mode</span>
                         <span class="mode-description">Two-group droplet analysis with Excel export</span>
                     </button>
+                    <button class="mode-btn" id="volumePredictionModeBtn" onclick="selectMode('volume_prediction')">
+                        <i class="fas fa-cube"></i>
+                        <span class="mode-title">Volume Prediction Mode</span>
+                        <span class="mode-description">Configurable SAM with intensity filtering</span>
+                    </button>
                 </div>
                 
                 <div class="fluorescent-option" style="text-align: center; margin-top: 20px;">
@@ -971,6 +976,57 @@
                         Fluorescent Mode
                     </label>
                     <small style="display: block; margin-top: 5px; color: #6c757d;">Apply brightness filtering for fluorescent images</small>
+                </div>
+            </div>
+
+            <div class="sam-configuration-section" id="samConfigSection" style="display: none; padding: 30px; background: #f0f8ff; border-top: 1px solid #e9ecef;">
+                <h3 style="text-align: center; margin-bottom: 20px; color: #495057;">
+                    <i class="fas fa-cogs"></i> SAM Model Configuration
+                </h3>
+                <div class="sam-config-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; margin-bottom: 20px;">
+                    <div class="sam-config-item" style="background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
+                        <label style="display: block; font-weight: 600; margin-bottom: 8px; color: #495057;">
+                            <i class="fas fa-brain" style="color: #667eea; margin-right: 8px;"></i>
+                            SAM Model Type
+                        </label>
+                        <select id="samModelType" style="width: 100%; padding: 10px; border: 2px solid #e9ecef; border-radius: 8px; font-size: 1rem;">
+                            <option value="vit_b">ViT-B (Base) - Fastest</option>
+                            <option value="vit_l">ViT-L (Large) - Balanced</option>
+                            <option value="vit_h" selected>ViT-H (Huge) - Best Quality</option>
+                        </select>
+                        <div style="font-size: 0.9rem; color: #6c757d; margin-top: 5px;">
+                            Choose model size vs speed trade-off
+                        </div>
+                    </div>
+                    <div class="sam-config-item" style="background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
+                        <label style="display: block; font-weight: 600; margin-bottom: 8px; color: #495057;">
+                            <i class="fas fa-layer-group" style="color: #667eea; margin-right: 8px;"></i>
+                            Crop N Layers
+                        </label>
+                        <select id="cropNLayers" style="width: 100%; padding: 10px; border: 2px solid #e9ecef; border-radius: 8px; font-size: 1rem;">
+                            <option value="1">1 Layer - Fastest</option>
+                            <option value="2">2 Layers - Balanced</option>
+                            <option value="3" selected>3 Layers - Best Quality</option>
+                        </select>
+                        <div style="font-size: 0.9rem; color: #6c757d; margin-top: 5px;">
+                            More layers = higher quality but slower
+                        </div>
+                    </div>
+                    <div class="sam-config-item" style="background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
+                        <label style="display: block; font-weight: 600; margin-bottom: 8px; color: #495057;">
+                            <i class="fas fa-adjust" style="color: #667eea; margin-right: 8px;"></i>
+                            Intensity Threshold
+                        </label>
+                        <input type="range" id="intensityThreshold" min="0" max="255" value="128" style="width: 100%; margin-bottom: 8px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span style="font-size: 0.9rem; color: #6c757d;">0 (Dark)</span>
+                            <span id="intensityValue" style="font-weight: 600; color: #495057;">128</span>
+                            <span style="font-size: 0.9rem; color: #6c757d;">255 (Bright)</span>
+                        </div>
+                        <div style="font-size: 0.9rem; color: #6c757d; margin-top: 5px;">
+                            Separates masks into RED (low) and BLUE (high) groups
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -1604,6 +1660,7 @@
             document.getElementById('dropletModeBtn').classList.remove('active');
             document.getElementById('hugeDropletModeBtn').classList.remove('active');
             document.getElementById('satelliteDropletModeBtn').classList.remove('active');
+            document.getElementById('volumePredictionModeBtn').classList.remove('active');
             
             if (mode === 'multiple') {
                 document.getElementById('multipleModeBtn').classList.add('active');
@@ -1613,6 +1670,16 @@
                 document.getElementById('hugeDropletModeBtn').classList.add('active');
             } else if (mode === 'satellite_droplet') {
                 document.getElementById('satelliteDropletModeBtn').classList.add('active');
+            } else if (mode === 'volume_prediction') {
+                document.getElementById('volumePredictionModeBtn').classList.add('active');
+            }
+            
+            // Show/hide SAM configuration section for volume prediction mode
+            const samConfigSection = document.getElementById('samConfigSection');
+            if (mode === 'volume_prediction') {
+                samConfigSection.style.display = 'block';
+            } else {
+                samConfigSection.style.display = 'none';
             }
             
             // Hide previous results when mode changes
@@ -1681,6 +1748,17 @@
                     endpoint = '/analyze_huge_droplets';
                 } else if (currentMode === 'satellite_droplet') {
                     endpoint = '/analyze_satellite_droplets';
+                } else if (currentMode === 'volume_prediction') {
+                    // Get SAM configuration parameters
+                    const samModelType = document.getElementById('samModelType').value;
+                    const cropNLayers = parseInt(document.getElementById('cropNLayers').value);
+                    const intensityThreshold = parseFloat(document.getElementById('intensityThreshold').value);
+                    
+                    requestData.sam_model_type = samModelType;
+                    requestData.crop_n_layers = cropNLayers;
+                    requestData.intensity_threshold = intensityThreshold;
+                    
+                    endpoint = '/analyze_volume_prediction';
                 } else {
                     endpoint = '/analyze_droplets';
                 }
@@ -2240,6 +2318,193 @@
                 // Show both download buttons for satellite droplet mode
                 document.getElementById('downloadBtn').style.display = 'inline-block';
                 document.getElementById('downloadExcelBtn').style.display = 'inline-block';
+            } else if (currentMode === 'volume_prediction') {
+                // Display volume prediction statistics
+                statsGrid.innerHTML = `
+                    <div class="stat-card">
+                        <div class="stat-value">${result.results.total_masks_generated}</div>
+                        <div class="stat-label">Total Masks</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.results.masks_after_filtering}</div>
+                        <div class="stat-label">After Filtering</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.results.final_mask_count}</div>
+                        <div class="stat-label">Final Masks</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.results.average_diameter_pixels.toFixed(1)}px</div>
+                        <div class="stat-label">Avg Diameter</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.results.average_intensity.toFixed(1)}</div>
+                        <div class="stat-label">Avg Intensity</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.processing_time.toFixed(1)}s</div>
+                        <div class="stat-label">Processing Time</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.configuration.sam_model_type}</div>
+                        <div class="stat-label">SAM Model</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">${result.configuration.crop_n_layers}</div>
+                        <div class="stat-label">Crop Layers</div>
+                    </div>
+                `;
+
+                // Display volume prediction result image with interactive hover
+                if (result.mask_data_for_frontend) {
+                    setupInteractiveVolumeVisualization(
+                        result.results.volume_prediction_analysis_image, 
+                        result.results.original_image_for_hover, 
+                        result.mask_data_for_frontend
+                    );
+                    
+                    // Add control panel for mask management
+                    const controlPanel = document.createElement('div');
+                    controlPanel.id = 'volumeControlPanel';
+                    controlPanel.style.cssText = `
+                        background: #f8f9fa;
+                        border: 1px solid #e9ecef;
+                        border-radius: 8px;
+                        padding: 15px;
+                        margin-top: 15px;
+                        text-align: center;
+                    `;
+                    controlPanel.innerHTML = `
+                        <h4>Volume Prediction Controls</h4>
+                        <p><strong>Hover:</strong> View mask details | <strong>Click:</strong> Toggle mask visibility</p>
+                        <div style="margin: 10px 0;">
+                            <span style="color: #dc3545; font-weight: bold;">■ RED:</span> Low Intensity (< ${result.configuration.intensity_threshold})
+                            <span style="margin-left: 20px; color: #007bff; font-weight: bold;">■ BLUE:</span> High Intensity (>= ${result.configuration.intensity_threshold})
+                        </div>
+                        <div id="maskStatus" style="margin-top: 10px;">
+                            <span id="visibleCount">0</span> visible, <span id="hiddenCount">0</span> hidden
+                            <button onclick="resetAllMasks()" style="margin-left: 15px; padding: 5px 10px; border-radius: 4px; border: 1px solid #667eea; background: #667eea; color: white; cursor: pointer;">Reset All</button>
+                            <button onclick="updateVolumeStatistics()" style="margin-left: 10px; padding: 5px 10px; border-radius: 4px; border: 1px solid #4CAF50; background: #4CAF50; color: white; cursor: pointer;">🔄 Recalc Stats</button>
+                        </div>
+                        <div id="updateStatus" style="margin-top: 5px; font-size: 11px; color: #28a745; display: none;">
+                            ✓ Analysis results updated
+                        </div>
+                    `;
+                    document.getElementById('resultImage').appendChild(controlPanel);
+                } else {
+                    // Fallback to simple image if mask data is not available
+                    document.getElementById('resultImage').innerHTML = `
+                        <img src="${result.results.volume_prediction_analysis_image}" alt="Volume Prediction Analysis">
+                    `;
+                }
+
+                // Display detailed volume prediction statistics with two groups
+                const statsSection = document.getElementById('statsSection');
+                const overallStats = result.volume_statistics.overall;
+                const group1Stats = result.volume_statistics.group1_low_intensity;
+                const group2Stats = result.volume_statistics.group2_high_intensity;
+                
+                statsSection.innerHTML = `
+                    <h4><i class="fas fa-chart-bar"></i> Volume Prediction Statistics</h4>
+                    <div class="statistics-grid">
+                        <div class="statistics-card">
+                            <h5><i class="fas fa-tint"></i> Overall Statistics</h5>
+                            <div class="statistics-list">
+                                <div class="stat-item">
+                                    <span class="stat-label">Total Masks:</span>
+                                    <span class="stat-value">${overallStats.mask_count}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Overall Avg Diameter:</span>
+                                    <span class="stat-value">${overallStats.average_diameter.toFixed(1)}px</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Overall Avg Intensity:</span>
+                                    <span class="stat-value">${overallStats.average_intensity.toFixed(1)}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Diameter Std Dev:</span>
+                                    <span class="stat-value">${overallStats.diameter_std.toFixed(1)}px</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Total Area:</span>
+                                    <span class="stat-value">${overallStats.total_area.toFixed(0)}px²</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="statistics-card" style="border-left-color: #dc3545;">
+                            <h5><i class="fas fa-layer-group"></i> Group 1 (Low Intensity - RED)</h5>
+                            <div class="statistics-list">
+                                <div class="stat-item">
+                                    <span class="stat-label">Count:</span>
+                                    <span class="stat-value">${group1Stats.count || 0}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Avg Diameter:</span>
+                                    <span class="stat-value">${group1Stats.average_diameter ? group1Stats.average_diameter.toFixed(1) : 0}px</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Avg Intensity:</span>
+                                    <span class="stat-value">${group1Stats.average_intensity ? group1Stats.average_intensity.toFixed(1) : 0}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Intensity Range:</span>
+                                    <span class="stat-value">${group1Stats.min_intensity ? group1Stats.min_intensity.toFixed(1) : 0} - ${group1Stats.max_intensity ? group1Stats.max_intensity.toFixed(1) : 0}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="statistics-card" style="border-left-color: #007bff;">
+                            <h5><i class="fas fa-layer-group"></i> Group 2 (High Intensity - BLUE)</h5>
+                            <div class="statistics-list">
+                                <div class="stat-item">
+                                    <span class="stat-label">Count:</span>
+                                    <span class="stat-value">${group2Stats.count || 0}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Avg Diameter:</span>
+                                    <span class="stat-value">${group2Stats.average_diameter ? group2Stats.average_diameter.toFixed(1) : 0}px</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Avg Intensity:</span>
+                                    <span class="stat-value">${group2Stats.average_intensity ? group2Stats.average_intensity.toFixed(1) : 0}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Intensity Range:</span>
+                                    <span class="stat-value">${group2Stats.min_intensity ? group2Stats.min_intensity.toFixed(1) : 0} - ${group2Stats.max_intensity ? group2Stats.max_intensity.toFixed(1) : 0}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="statistics-card">
+                            <h5><i class="fas fa-cogs"></i> Configuration</h5>
+                            <div class="statistics-list">
+                                <div class="stat-item">
+                                    <span class="stat-label">SAM Model:</span>
+                                    <span class="stat-value">${result.configuration.sam_model_type}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Crop N Layers:</span>
+                                    <span class="stat-value">${result.configuration.crop_n_layers}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Intensity Threshold:</span>
+                                    <span class="stat-value">${result.configuration.intensity_threshold}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Min Circularity:</span>
+                                    <span class="stat-value">${result.configuration.min_circularity}</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-label">Max Blob Distance:</span>
+                                    <span class="stat-value">${result.configuration.max_blob_distance}px</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                
+                // Show download button for volume prediction mode
+                document.getElementById('downloadBtn').style.display = 'inline-block';
+                document.getElementById('downloadExcelBtn').style.display = 'none';
             }
         }
 
@@ -2276,6 +2541,9 @@
                     // Add mode-specific properties
                     if (currentMode === 'satellite_droplet') {
                         maskData.group = mask.group; // 1 or 2
+                    } else if (currentMode === 'volume_prediction') {
+                        maskData.group = mask.group; // 1 or 2
+                        maskData.intensity = mask.intensity || 0;
                     } else if (currentMode === 'multiple') {
                         maskData.is_aggregate = mask.is_aggregate || false;
                         maskData.overlap_count = mask.overlap_count || 0;
@@ -2290,6 +2558,8 @@
             if (currentMode === 'multiple' && analysisResult.results.original_image_for_hover) {
                 originalImageData = analysisResult.results.original_image_for_hover;
             } else if (currentMode === 'satellite_droplet' && analysisResult.results.original_image_for_hover) {
+                originalImageData = analysisResult.results.original_image_for_hover;
+            } else if (currentMode === 'volume_prediction' && analysisResult.results.original_image_for_hover) {
                 originalImageData = analysisResult.results.original_image_for_hover;
             } else if (currentMode === 'droplet' && analysisResult.results.original_image_for_hover) {
                 originalImageData = analysisResult.results.original_image_for_hover;
@@ -2373,6 +2643,9 @@
             } else if (currentMode === 'satellite_droplet' && analysisResult.results.satellite_droplet_analysis_image) {
                 link.href = analysisResult.results.satellite_droplet_analysis_image;
                 link.download = `satellite_droplet_analysis_${Date.now()}.png`;
+            } else if (currentMode === 'volume_prediction' && analysisResult.results.volume_prediction_analysis_image) {
+                link.href = analysisResult.results.volume_prediction_analysis_image;
+                link.download = `volume_prediction_analysis_${Date.now()}.png`;
             } else {
                 return;
             }
@@ -2456,7 +2729,7 @@
                 if (progress < 30) {
                     progressText.textContent = 'Generating masks with SAM...';
                 } else if (progress < 60) {
-                    if (currentMode === 'droplet' || currentMode === 'huge_droplet' || currentMode === 'satellite_droplet') {
+                    if (currentMode === 'droplet' || currentMode === 'huge_droplet' || currentMode === 'satellite_droplet' || currentMode === 'volume_prediction') {
                         progressText.textContent = 'Filtering masks and calculating statistics...';
                     } else {
                         progressText.textContent = 'Filtering and clustering masks...';
@@ -2468,6 +2741,8 @@
                         progressText.textContent = 'Creating enhanced droplet visualization...';
                     } else if (currentMode === 'satellite_droplet') {
                         progressText.textContent = 'Creating satellite droplet visualization...';
+                    } else if (currentMode === 'volume_prediction') {
+                        progressText.textContent = 'Creating volume prediction visualization...';
                     } else {
                         progressText.textContent = 'Analyzing overlaps and creating visualization...';
                     }
@@ -2535,8 +2810,97 @@
         function setupInteractiveVisualization(visualizationImageUrl, originalImageUrl, maskData, mode) {
             if (mode === 'satellite_droplet') {
                 return setupInteractiveSatelliteVisualization(visualizationImageUrl, originalImageUrl, maskData);
+            } else if (mode === 'volume_prediction') {
+                return setupInteractiveVolumeVisualization(visualizationImageUrl, originalImageUrl, maskData);
             } else {
                 return setupInteractiveGenericVisualization(visualizationImageUrl, originalImageUrl, maskData, mode);
+            }
+        }
+
+        // Setup interactive volume prediction visualization
+        function setupInteractiveVolumeVisualization(visualizationImageUrl, originalImageUrl, maskData) {
+            const resultContainer = document.getElementById('resultImage');
+            
+            // Debug: log mask data briefly
+            console.log(`Volume Mode: Received ${maskData.group1_masks.length} Group 1 masks and ${maskData.group2_masks.length} Group 2 masks`);
+            
+            // Combine masks from both groups with group information
+            const group1Masks = maskData.group1_masks.map(mask => ({...mask, group: 1, hidden: false, diameter: Math.sqrt(mask.area * 4 / Math.PI)}));
+            const group2Masks = maskData.group2_masks.map(mask => ({...mask, group: 2, hidden: false, diameter: Math.sqrt(mask.area * 4 / Math.PI)}));
+            const allMasks = [...group1Masks, ...group2Masks];
+            
+            // Initialize global activeMasks for toggle functionality
+            activeMasks = allMasks;
+            
+            console.log(`Volume Mode: Total masks for hover detection: ${allMasks.length}`);
+            if (allMasks.length > 0) {
+                console.log('Sample volume mask bbox [x, y, w, h]:', allMasks[0].bbox, 'Area:', allMasks[0].area);
+            }
+            
+            resultContainer.innerHTML = `
+                <div class="interactive-satellite-container" id="volumeContainer" style="position: relative; display: inline-block;">
+                    <img src="${originalImageUrl || visualizationImageUrl}" alt="Volume Prediction Analysis" class="satellite-display-image" id="volumeDisplayImage">
+                    <canvas id="volumeOverlayCanvas" style="position:absolute;top:0;left:0;pointer-events:none;z-index:12;"></canvas>
+                    <div class="satellite-mask-highlight" id="volumeMaskHighlight"></div>
+                    <div class="satellite-tooltip" id="volumeTooltip">
+                        <div class="tooltip-group-badge" id="volumeTooltipGroupBadge"></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Diameter:</span> <span id="volumeTooltipDiameter"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Intensity:</span> <span id="volumeTooltipIntensity"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Area:</span> <span id="volumeTooltipArea"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Width:</span> <span id="volumeTooltipWidth"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Height:</span> <span id="volumeTooltipHeight"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Position:</span> <span id="volumeTooltipPosition"></span></div>
+                        <div class="tooltip-info-line"><span class="tooltip-info-label">Status:</span> <span id="volumeTooltipStatus">Active</span></div>
+                        <div class="tooltip-action">Click to toggle visibility</div>
+                    </div>
+                </div>
+            `;
+            
+            const container = document.getElementById('volumeContainer');
+            const displayImage = document.getElementById('volumeDisplayImage');
+            const tooltip = document.getElementById('volumeTooltip');
+            const highlight = document.getElementById('volumeMaskHighlight');
+            
+            function checkImageLoaded() {
+                if (displayImage.complete) {
+                    setTimeout(() => {
+                        // Prepare overlay canvas
+                        const naturalWidth = displayImage.naturalWidth;
+                        const naturalHeight = displayImage.naturalHeight;
+                        const canvas = document.getElementById('volumeOverlayCanvas');
+                        canvas.width = displayImage.offsetWidth;
+                        canvas.height = displayImage.offsetHeight;
+                        canvas.style.width = displayImage.offsetWidth + 'px';
+                        canvas.style.height = displayImage.offsetHeight + 'px';
+                        const ctx = canvas.getContext('2d');
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        
+                        // Draw all bounding boxes initially with two colors
+                        drawVolumeOverlayOnCanvas(canvas, displayImage, allMasks);
+                        
+                        console.log(`Volume Mode: Using natural dimensions: ${naturalWidth}x${naturalHeight}px`);
+                        console.log(`Volume Mode: Container displayed size: ${displayImage.offsetWidth}x${displayImage.offsetHeight}`);
+                        
+                        setupVolumeHoverEvents(container, displayImage, allMasks, tooltip, highlight);
+                        
+                        // Initialize mask count display and update statistics
+                        updateMaskCountDisplay();
+                        updateVolumeStatistics();
+                        
+                        // Also update after a short delay to ensure DOM is ready
+                        setTimeout(() => {
+                            console.log('🔄 FORCING VOLUME STATISTICS UPDATE AFTER DELAY');
+                            updateVolumeStatistics();
+                        }, 500);
+                    }, 100);
+                }
+            }
+            
+            displayImage.onload = checkImageLoaded;
+            
+            // If image is already loaded (cached)
+            if (displayImage.complete) {
+                setTimeout(checkImageLoaded, 50);
             }
         }
 
@@ -2871,16 +3235,324 @@
             }, 10000);
         }
 
+        // Setup volume hover events
+        function setupVolumeHoverEvents(container, displayImage, masks, tooltip, highlight) {
+            container.addEventListener('mousemove', function(e) {
+                const rect = displayImage.getBoundingClientRect();
+                // Map mouse position from displayed coords to natural image coords
+                const imageX = (e.clientX - rect.left) * (displayImage.naturalWidth / rect.width);
+                const imageY = (e.clientY - rect.top) * (displayImage.naturalHeight / rect.height);
+                
+                // Find the smallest mask that contains this point
+                let hoveredMask = null;
+                let smallestArea = Infinity;
+                
+                for (let mask of masks) {
+                    const [bx, by, bw, bh] = mask.bbox;
+                    const isInside = (imageX >= bx && imageX <= (bx + bw) && imageY >= by && imageY <= (by + bh));
+                    
+                    if (isInside && mask.area < smallestArea) {
+                        hoveredMask = mask;
+                        smallestArea = mask.area;
+                    }
+                }
+                
+                if (hoveredMask) {
+                    showVolumeTooltip(e, hoveredMask, tooltip, highlight, rect);
+                } else {
+                    hideVolumeTooltip(tooltip, highlight);
+                }
+            });
+            
+            container.addEventListener('mouseleave', function() {
+                hideVolumeTooltip(tooltip, highlight);
+            });
+            
+            // Add click event for mask toggling
+            container.addEventListener('click', function(e) {
+                const rect = displayImage.getBoundingClientRect();
+                const imageX = (e.clientX - rect.left) * (displayImage.naturalWidth / rect.width);
+                const imageY = (e.clientY - rect.top) * (displayImage.naturalHeight / rect.height);
+                
+                // Find the clicked mask
+                let clickedMask = null;
+                let smallestArea = Infinity;
+                
+                for (let mask of masks) {
+                    const [bx, by, bw, bh] = mask.bbox;
+                    const isInside = (imageX >= bx && imageX <= (bx + bw) && imageY >= by && imageY <= (by + bh));
+                    
+                    if (isInside && mask.area < smallestArea) {
+                        clickedMask = mask;
+                        smallestArea = mask.area;
+                    }
+                }
+                
+                if (clickedMask) {
+                    toggleMask(clickedMask);
+                }
+            });
+        }
+
+        // Show volume tooltip
+        function showVolumeTooltip(mouseEvent, mask, tooltip, highlight, imageRect) {
+            const [bx, by, bw, bh] = mask.bbox;
+            
+            // Update tooltip content
+            const groupBadge = document.getElementById('volumeTooltipGroupBadge');
+            const tooltipDiameter = document.getElementById('volumeTooltipDiameter');
+            const tooltipIntensity = document.getElementById('volumeTooltipIntensity');
+            const tooltipArea = document.getElementById('volumeTooltipArea');
+            const tooltipWidth = document.getElementById('volumeTooltipWidth');
+            const tooltipHeight = document.getElementById('volumeTooltipHeight');
+            const tooltipPosition = document.getElementById('volumeTooltipPosition');
+            const tooltipStatus = document.getElementById('volumeTooltipStatus');
+            
+            // Set group badge with appropriate color
+            if (mask.group === 1) {
+                groupBadge.textContent = 'Low Intensity';
+                groupBadge.className = 'tooltip-group-badge';
+                groupBadge.style.backgroundColor = '#dc3545';
+                groupBadge.style.color = 'white';
+            } else {
+                groupBadge.textContent = 'High Intensity';
+                groupBadge.className = 'tooltip-group-badge';
+                groupBadge.style.backgroundColor = '#007bff';
+                groupBadge.style.color = 'white';
+            }
+            
+            tooltipDiameter.textContent = `${mask.diameter.toFixed(1)}px`;
+            tooltipIntensity.textContent = `${(mask.intensity || 0).toFixed(1)}`;
+            tooltipArea.textContent = `${mask.area.toLocaleString()}px²`;
+            tooltipWidth.textContent = `${Math.round(bw)}px`;
+            tooltipHeight.textContent = `${Math.round(bh)}px`;
+            tooltipPosition.textContent = `(${Math.round(bx + bw/2)}, ${Math.round(by + bh/2)})`;
+            tooltipStatus.textContent = mask.hidden ? 'Hidden' : 'Active';
+            tooltipStatus.style.color = mask.hidden ? '#ff6b6b' : '#4ecdc4';
+            
+            // Position tooltip
+            const containerRect = document.getElementById('volumeContainer').getBoundingClientRect();
+            let tooltipX = mouseEvent.clientX - containerRect.left + 15;
+            let tooltipY = mouseEvent.clientY - containerRect.top - 10;
+            
+            // Boundary checking
+            if (tooltipX + 200 > containerRect.width) {
+                tooltipX = mouseEvent.clientX - containerRect.left - 215;
+            }
+            if (tooltipY < 0) {
+                tooltipY = mouseEvent.clientY - containerRect.top + 25;
+            }
+            
+            tooltip.style.left = tooltipX + 'px';
+            tooltip.style.top = tooltipY + 'px';
+            tooltip.classList.add('visible');
+            
+            // Show highlight box
+            const displayImage = document.getElementById('volumeDisplayImage');
+            const rect = displayImage.getBoundingClientRect();
+            const scaleX = rect.width / displayImage.naturalWidth;
+            const scaleY = rect.height / displayImage.naturalHeight;
+            const highlightLeft = Math.round(bx * scaleX);
+            const highlightTop = Math.round(by * scaleY);
+            const highlightWidth = Math.round(bw * scaleX);
+            const highlightHeight = Math.round(bh * scaleY);
+            
+            highlight.style.left = highlightLeft + 'px';
+            highlight.style.top = highlightTop + 'px';
+            highlight.style.width = highlightWidth + 'px';
+            highlight.style.height = highlightHeight + 'px';
+            highlight.classList.add('visible');
+        }
+
+        // Hide volume tooltip
+        function hideVolumeTooltip(tooltip, highlight) {
+            tooltip.classList.remove('visible');
+            highlight.classList.remove('visible');
+        }
+
+        // Draw volume overlay with two colors
+        function drawVolumeOverlayOnCanvas(canvas, imageEl, masks) {
+            if (!canvas || !imageEl || !masks) return;
+            const ctx = canvas.getContext('2d');
+            const naturalWidth = imageEl.naturalWidth;
+            const naturalHeight = imageEl.naturalHeight;
+            const width = imageEl.offsetWidth;
+            const height = imageEl.offsetHeight;
+            if (width === 0 || height === 0 || naturalWidth === 0 || naturalHeight === 0) return;
+            canvas.width = width;
+            canvas.height = height;
+            canvas.style.width = width + 'px';
+            canvas.style.height = height + 'px';
+            const scaleX = width / naturalWidth;
+            const scaleY = height / naturalHeight;
+            ctx.clearRect(0, 0, width, height);
+            
+            for (let i = 0; i < masks.length; i++) {
+                const m = masks[i];
+                const [bx, by, bw, bh] = m.bbox;
+                const x = Math.round(bx * scaleX);
+                const y = Math.round(by * scaleY);
+                const w = Math.round(bw * scaleX);
+                const h = Math.round(bh * scaleY);
+                
+                // Choose color based on group
+                const color = m.group === 1 ? '#dc3545' : '#007bff'; // RED for group 1, BLUE for group 2
+                
+                if (m.hidden) {
+                    ctx.strokeStyle = color;
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([6, 4]);
+                    ctx.strokeRect(x, y, w, h);
+                } else {
+                    ctx.setLineDash([]);
+                    ctx.strokeStyle = color;
+                    ctx.fillStyle = m.group === 1 ? 'rgba(220, 53, 69, 0.12)' : 'rgba(0, 123, 255, 0.12)';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(x, y, w, h);
+                    ctx.fillRect(x, y, w, h);
+                }
+            }
+        }
+
+        // Update volume statistics
+        function updateVolumeStatistics() {
+            if (!activeMasks) return;
+            
+            // Separate visible masks by group
+            const visibleMasks = activeMasks.filter(m => !m.hidden);
+            const group1Visible = visibleMasks.filter(m => m.group === 1);
+            const group2Visible = visibleMasks.filter(m => m.group === 2);
+            
+            console.log(`VOLUME STATS UPDATE: ${visibleMasks.length} visible (${group1Visible.length} group1, ${group2Visible.length} group2)`);
+            
+            // Calculate new statistics
+            const totalVisible = visibleMasks.length;
+            const group1Count = group1Visible.length;
+            const group2Count = group2Visible.length;
+            
+            // Calculate comprehensive statistics
+            const allDiameters = visibleMasks.map(m => m.diameter);
+            const allAreas = visibleMasks.map(m => m.area);
+            const allIntensities = visibleMasks.map(m => m.intensity || 0);
+            
+            const group1Diameters = group1Visible.map(m => m.diameter);
+            const group2Diameters = group2Visible.map(m => m.diameter);
+            const group1Intensities = group1Visible.map(m => m.intensity || 0);
+            const group2Intensities = group2Visible.map(m => m.intensity || 0);
+            
+            const overallAvgDiameter = allDiameters.length > 0 ? allDiameters.reduce((sum, d) => sum + d, 0) / allDiameters.length : 0;
+            const overallAvgIntensity = allIntensities.length > 0 ? allIntensities.reduce((sum, i) => sum + i, 0) / allIntensities.length : 0;
+            const group1AvgDiameter = group1Diameters.length > 0 ? group1Diameters.reduce((sum, d) => sum + d, 0) / group1Diameters.length : 0;
+            const group2AvgDiameter = group2Diameters.length > 0 ? group2Diameters.reduce((sum, d) => sum + d, 0) / group2Diameters.length : 0;
+            const group1AvgIntensity = group1Intensities.length > 0 ? group1Intensities.reduce((sum, i) => sum + i, 0) / group1Intensities.length : 0;
+            const group2AvgIntensity = group2Intensities.length > 0 ? group2Intensities.reduce((sum, i) => sum + i, 0) / group2Intensities.length : 0;
+            const totalArea = allAreas.reduce((sum, a) => sum + a, 0);
+            
+            // Update stat cards
+            updateStatCard('Final Masks', totalVisible);
+            updateStatCard('Avg Diameter', `${overallAvgDiameter.toFixed(1)}px`);
+            updateStatCard('Avg Intensity', overallAvgIntensity.toFixed(1));
+            
+            // Update detailed statistics in the statistics section
+            updateVolumeDetailedStats({
+                overall: {
+                    mask_count: totalVisible,
+                    average_diameter: overallAvgDiameter,
+                    average_intensity: overallAvgIntensity,
+                    total_area: totalArea
+                },
+                group1: {
+                    count: group1Count,
+                    average_diameter: group1AvgDiameter,
+                    average_intensity: group1AvgIntensity
+                },
+                group2: {
+                    count: group2Count,
+                    average_diameter: group2AvgDiameter,
+                    average_intensity: group2AvgIntensity
+                }
+            });
+            
+            // Update mask count display
+            updateMaskCountDisplay();
+            
+            console.log(`Volume stats updated: Total=${totalVisible}, G1=${group1Count}, G2=${group2Count}`);
+        }
+
+        // Update detailed volume statistics display
+        function updateVolumeDetailedStats(stats) {
+            const statItems = document.querySelectorAll('.stat-item');
+            
+            const statUpdates = {
+                'Total Masks:': stats.overall.mask_count,
+                'Overall Avg Diameter:': `${stats.overall.average_diameter.toFixed(1)}px`,
+                'Overall Avg Intensity:': stats.overall.average_intensity.toFixed(1),
+                'Total Area:': `${stats.overall.total_area.toFixed(0)}px²`,
+                'Count:': (item) => {
+                    const card = item.closest('.statistics-card');
+                    if (card && card.innerHTML.includes('Group 1')) {
+                        return stats.group1.count;
+                    } else if (card && card.innerHTML.includes('Group 2')) {
+                        return stats.group2.count;
+                    }
+                    return null;
+                },
+                'Avg Diameter:': (item) => {
+                    const card = item.closest('.statistics-card');
+                    if (card && card.innerHTML.includes('Group 1')) {
+                        return `${stats.group1.average_diameter.toFixed(1)}px`;
+                    } else if (card && card.innerHTML.includes('Group 2')) {
+                        return `${stats.group2.average_diameter.toFixed(1)}px`;
+                    }
+                    return null;
+                },
+                'Avg Intensity:': (item) => {
+                    const card = item.closest('.statistics-card');
+                    if (card && card.innerHTML.includes('Group 1')) {
+                        return stats.group1.average_intensity.toFixed(1);
+                    } else if (card && card.innerHTML.includes('Group 2')) {
+                        return stats.group2.average_intensity.toFixed(1);
+                    }
+                    return null;
+                }
+            };
+            
+            statItems.forEach(item => {
+                const label = item.querySelector('.stat-label');
+                const value = item.querySelector('.stat-value');
+                if (label && value) {
+                    const labelText = label.textContent;
+                    const update = statUpdates[labelText];
+                    if (typeof update === 'function') {
+                        const newValue = update(item);
+                        if (newValue !== null) {
+                            value.textContent = newValue;
+                        }
+                    } else if (update !== undefined) {
+                        value.textContent = update;
+                    }
+                }
+            });
+        }
+
         // Toggle mask visibility function
         function toggleMask(mask) {
             mask.hidden = !mask.hidden;
-            const groupName = mask.group === 1 ? 'Satellite' : 'True';
+            let groupName = 'Unknown';
+            if (currentMode === 'satellite_droplet') {
+                groupName = mask.group === 1 ? 'Satellite' : 'True';
+            } else if (currentMode === 'volume_prediction') {
+                groupName = mask.group === 1 ? 'Low Intensity' : 'High Intensity';
+            }
             console.log(`Toggled mask: Group ${mask.group} (${groupName}), Area: ${mask.area}, Hidden: ${mask.hidden}`);
             
             // Update visualization based on current mode
             if (currentMode === 'satellite_droplet') {
                 updateSatelliteVisualization();
                 updateSatelliteStatistics();
+            } else if (currentMode === 'volume_prediction') {
+                updateVolumeVisualization();
+                updateVolumeStatistics();
             } else {
                 updateGenericVisualization();
                 updateGenericStatistics();
@@ -2888,6 +3560,18 @@
             
             // Show update confirmation
             showUpdateStatus();
+        }
+
+        // Update volume visualization
+        function updateVolumeVisualization() {
+            redrawVolumeOverlay();
+        }
+
+        // Redraw volume overlay
+        function redrawVolumeOverlay() {
+            const canvas = document.getElementById('volumeOverlayCanvas');
+            const img = document.getElementById('volumeDisplayImage');
+            drawVolumeOverlayOnCanvas(canvas, img, activeMasks || []);
         }
 
         // Update satellite visualization after mask toggle
@@ -3047,6 +3731,9 @@
             if (currentMode === 'satellite_droplet') {
                 updateSatelliteVisualization();
                 updateSatelliteStatistics();
+            } else if (currentMode === 'volume_prediction') {
+                updateVolumeVisualization();
+                updateVolumeStatistics();
             } else {
                 updateGenericVisualization();
                 updateGenericStatistics();
@@ -3646,6 +4333,18 @@
             // Add to body
             document.body.appendChild(modal);
         }
+
+        // Handle intensity threshold slider update
+        document.addEventListener('DOMContentLoaded', function() {
+            const intensitySlider = document.getElementById('intensityThreshold');
+            const intensityValue = document.getElementById('intensityValue');
+            
+            if (intensitySlider && intensityValue) {
+                intensitySlider.addEventListener('input', function() {
+                    intensityValue.textContent = this.value;
+                });
+            }
+        });
 
         // Check server health on load
         window.addEventListener('load', async () => {

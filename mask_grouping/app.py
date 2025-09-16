@@ -20,6 +20,7 @@ import sys
 sys.path.append(str(Path(__file__).parent / "src"))
 from mask_grouping.core import MaskGroupingProcessor, HugeDropletProcessor
 from mask_grouping.droplet_processor import DropletProcessor
+from mask_grouping.volume_processor import VolumeProcessor
 from mask_grouping.utils import (
     convert_numpy_types,
     validate_file_upload,
@@ -68,6 +69,7 @@ mask_generator = None
 mask_processor = None
 droplet_processor = None
 huge_droplet_processor = None
+volume_processors = {}  # Dictionary to store volume processors for different models
 
 # Configuration for PyTorch-only mode
 MODEL_TYPE = os.getenv('SAM_MODEL_TYPE', 'vit_h')
@@ -76,7 +78,7 @@ MODEL_DIR = Path(__file__).parent / "model"
 
 def initialize_sam():
     """Initialize the SAM model using PyTorch backend only."""
-    global sam_model, mask_generator, mask_processor, droplet_processor, huge_droplet_processor
+    global sam_model, mask_generator, mask_processor, droplet_processor, huge_droplet_processor, volume_processors
     
     if sam_model is None:
         print("Initializing SAM model with PyTorch backend...")
@@ -136,7 +138,7 @@ def _download_pytorch_model():
 
 def _initialize_pytorch_backend():
     """Initialize PyTorch SAM backend."""
-    global sam_model, mask_generator, droplet_processor, huge_droplet_processor, mask_processor
+    global sam_model, mask_generator, droplet_processor, huge_droplet_processor, mask_processor, volume_processors
     
     # Get model path
     model_path = _get_pytorch_model_path()
@@ -193,6 +195,73 @@ def _initialize_pytorch_backend():
     mask_processor = MaskGroupingProcessor(mask_generator)
     droplet_processor = DropletProcessor(droplet_mask_generator)
     huge_droplet_processor = HugeDropletProcessor(huge_droplet_mask_generator)
+    
+    # Initialize volume processors for all model types (will be created on demand)
+    volume_processors = {}
+
+
+def get_or_create_volume_processor(model_type: str, crop_n_layers: int):
+    """Get or create a volume processor for the specified model type and crop layers."""
+    global volume_processors, sam_model
+    
+    processor_key = f"{model_type}_{crop_n_layers}"
+    
+    if processor_key not in volume_processors:
+        print(f"🔧 Creating volume processor: {model_type} with {crop_n_layers} crop layers")
+        
+        # Load the specific model if different from current
+        device = "cuda" if torch.cuda.is_available() and USE_GPU else "cpu"
+        
+        # Get model path for the requested model type
+        model_files = {
+            "vit_h": "sam_vit_h_4b8939.pth",
+            "vit_l": "sam_vit_l_0b3195.pth", 
+            "vit_b": "sam_vit_b_01ec64.pth"
+        }
+        
+        model_path = MODEL_DIR / model_files[model_type]
+        
+        # Download model if not available
+        if not model_path.exists():
+            print(f"Downloading {model_type} model...")
+            model_urls = {
+                "vit_h": "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth",
+                "vit_l": "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_l_0b3195.pth",
+                "vit_b": "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth"
+            }
+            import urllib.request
+            urllib.request.urlretrieve(model_urls[model_type], str(model_path))
+            print(f"Downloaded {model_type} model successfully!")
+        
+        # Load the specific model
+        model = sam_model_registry[model_type](checkpoint=str(model_path))
+        model.to(device=device)
+        
+        # Create mask generator with specified crop layers
+        points_per_side = 32
+        pred_iou_thresh = 0.88
+        stability_score_thresh = 0.95
+        min_mask_region_area = 100
+        
+        mask_gen = SamAutomaticMaskGenerator(
+            model=model,
+            points_per_side=points_per_side,
+            pred_iou_thresh=pred_iou_thresh,
+            stability_score_thresh=stability_score_thresh,
+            crop_n_layers=crop_n_layers,
+            min_mask_region_area=min_mask_region_area
+        )
+        
+        # Create volume processor
+        volume_processors[processor_key] = VolumeProcessor(
+            mask_gen, 
+            model_type=model_type, 
+            crop_n_layers=crop_n_layers
+        )
+        
+        print(f"✅ Volume processor created: {processor_key}")
+    
+    return volume_processors[processor_key]
 
 
 def generate_preview_image_with_masks(image_array, masks, mode):
@@ -1530,6 +1599,142 @@ def analyze_satellite_droplets():
         traceback.print_exc()
         return jsonify({'error': str(e)}), 500
 
+@app.route('/analyze_volume_prediction', methods=['POST'])
+def analyze_volume_prediction():
+    """Analyze image using volume prediction mode with configurable SAM model and intensity filtering."""
+    try:
+        # Initialize SAM if not already done
+        if sam_model is None:
+            initialize_sam()
+        
+        # Get image data and configuration
+        data = request.get_json()
+        if not data or 'image' not in data:
+            return jsonify({'error': 'No image data provided'}), 400
+        
+        # Get configuration parameters
+        sam_model_type = data.get('sam_model_type', 'vit_h')  # b, l, h
+        crop_n_layers = data.get('crop_n_layers', 3)
+        intensity_threshold = data.get('intensity_threshold', 128.0)
+        min_circularity = data.get('min_circularity', 0.53)
+        max_blob_distance = data.get('max_blob_distance', 50)
+        
+        # Validate model type
+        if sam_model_type not in ['vit_b', 'vit_l', 'vit_h']:
+            return jsonify({'error': 'Invalid SAM model type. Use vit_b, vit_l, or vit_h'}), 400
+        
+        # Validate crop layers
+        if crop_n_layers not in [1, 2, 3]:
+            return jsonify({'error': 'Invalid crop_n_layers. Use 1, 2, or 3'}), 400
+        
+        # Validate intensity threshold
+        if not (0 <= intensity_threshold <= 255):
+            return jsonify({'error': 'Intensity threshold must be between 0 and 255'}), 400
+        
+        image_data = data['image']
+        
+        # Process image from base64
+        image_array = process_image_from_base64(image_data)
+        print(f"🔬 Volume Prediction Analysis for image: {image_array.shape}")
+        print(f"📊 Configuration: model={sam_model_type}, crop_layers={crop_n_layers}, intensity_threshold={intensity_threshold}")
+        print(f"🔧 Filters: min_circularity={min_circularity}, max_blob_distance={max_blob_distance}")
+        
+        # Get or create volume processor for the specified configuration
+        volume_processor = get_or_create_volume_processor(sam_model_type, crop_n_layers)
+        
+        # Update processor configuration
+        volume_processor.min_circularity = min_circularity
+        volume_processor.max_blob_distance = max_blob_distance
+        
+        # Process with volume processor
+        start_time = time.time()
+        result = volume_processor.process_image_array(image_array, intensity_threshold)
+        processing_time = time.time() - start_time
+        
+        # Create volume visualization with two-color masks
+        volume_viz_path = volume_processor.create_volume_visualization(
+            image_array, result['group1_masks'], result['group2_masks'], app.config['RESULTS_FOLDER']
+        )
+        
+        # Convert visualization to base64
+        with open(volume_viz_path, 'rb') as f:
+            viz_base64 = base64.b64encode(f.read()).decode('utf-8')
+        
+        # Convert original image to base64 for hover functionality
+        original_base64 = base64.b64encode(cv2.imencode('.png', image_array)[1]).decode('utf-8')
+        
+        # Extract statistics
+        overall_stats = result['statistics']
+        group1_stats = result['group1_statistics']
+        group2_stats = result['group2_statistics']
+        
+        response_data = {
+            'success': True,
+            'mode': 'volume_prediction',
+            'processing_time': float(processing_time),
+            'configuration': {
+                'sam_model_type': sam_model_type,
+                'crop_n_layers': crop_n_layers,
+                'intensity_threshold': intensity_threshold,
+                'min_circularity': min_circularity,
+                'max_blob_distance': max_blob_distance,
+                'points_per_side': 32
+            },
+            'results': {
+                'total_masks_generated': int(result['total_masks']),
+                'masks_after_filtering': int(result['filtered_masks']),
+                'final_mask_count': overall_stats['mask_count'],
+                'group1_count': group1_stats['count'],
+                'group2_count': group2_stats['count'],
+                'average_diameter_pixels': float(overall_stats['average_diameter']),
+                'average_intensity': float(overall_stats['average_intensity']),
+                'volume_prediction_analysis_image': f"data:image/png;base64,{viz_base64}",
+                'original_image_for_hover': f"data:image/png;base64,{original_base64}"
+            },
+            'volume_statistics': {
+                'overall': convert_numpy_types(overall_stats),
+                'group1_low_intensity': convert_numpy_types(group1_stats),
+                'group2_high_intensity': convert_numpy_types(group2_stats)
+            },
+            'mask_data_for_frontend': {
+                'group1_masks': [convert_numpy_types({
+                    'bbox': mask['bbox'],
+                    'area': mask['area'],
+                    'diameter': float(np.sqrt(mask['area'] * 4 / np.pi)),
+                    'intensity': mask.get('intensity', 0),
+                    'circularity': mask.get('circularity', 0),
+                    'group': 1  # Low intensity group (RED)
+                }) for mask in result['group1_masks']],
+                'group2_masks': [convert_numpy_types({
+                    'bbox': mask['bbox'],
+                    'area': mask['area'],
+                    'diameter': float(np.sqrt(mask['area'] * 4 / np.pi)),
+                    'intensity': mask.get('intensity', 0),
+                    'circularity': mask.get('circularity', 0),
+                    'group': 2  # High intensity group (BLUE)
+                }) for mask in result['group2_masks']]
+            },
+            'filtering_info': {
+                'method': 'intensity_threshold',
+                'threshold': intensity_threshold,
+                'group1_description': f'Low intensity (< {intensity_threshold})',
+                'group2_description': f'High intensity (>= {intensity_threshold})',
+                'color_coding': {
+                    'group1': 'RED',
+                    'group2': 'BLUE'
+                }
+            },
+            'processing_details': convert_numpy_types(result['processing_details'])
+        }
+        
+        return jsonify(response_data)
+        
+    except Exception as e:
+        print(f"Error in analyze_volume_prediction: {e}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/batch_process_files', methods=['POST'])
 def batch_process_files():
     """Process multiple uploaded image files in batch mode."""
@@ -2464,6 +2669,7 @@ if __name__ == '__main__':
     print("  POST /analyze_droplets - Droplet mode analysis endpoint")
     print("  POST /analyze_huge_droplets - Huge droplet mode analysis endpoint")
     print("  POST /analyze_satellite_droplets - Satellite droplet mode analysis endpoint")
+    print("  POST /analyze_volume_prediction - Volume prediction mode with configurable SAM model")
     print("  POST /batch_process_files - Process multiple uploaded files in batch")
     print("  POST /batch_process_base64 - Process multiple base64 images in batch") 
     print("  POST /download_excel - Download Excel file with diameter data")
@@ -2482,11 +2688,12 @@ if __name__ == '__main__':
     print("  - droplet: Basic SAM (crop_n_layers=1) + 4 filters, shows mask count & diameter")
     print("  - huge_droplet: Enhanced SAM (crop_n_layers=3) + 4 filters, shows mask count & diameter")
     print("  - satellite_droplet: Enhanced SAM (crop_n_layers=3) + 4 filters + K-means clustering + two-group analysis & Excel export")
+    print("  - volume_prediction: Configurable SAM (b/l/h models, 1-3 crop layers) + intensity filtering + two-color visualization")
     print("  - multiple: Advanced SAM (crop_n_layers=3) + clustering, shows overlap analysis")
     print("=" * 50)
     print("🚀 Batch Processing Features:")
     print("  - Upload and process multiple images simultaneously")
-    print("  - Supports all analysis modes (droplet, huge_droplet, satellite_droplet, multiple)")
+    print("  - Supports all analysis modes (droplet, huge_droplet, satellite_droplet, volume_prediction, multiple)")
     print("  - Automatic aggregation of results across all images")
     print("  - Excel export with comprehensive batch statistics")
     print("  - Error handling for individual files (continues processing others)")
